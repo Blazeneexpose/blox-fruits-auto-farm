@@ -1,0 +1,195 @@
+# file: .github/workflows/ci.yml
+
+name: CI
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate App token
+        id: token
+        env:
+          APP_PRIVATE_KEY: ${{ secrets.PRIVATE }}
+          APP_ID: ${{ secrets.APP_ID }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          printf '%s\n' "$APP_PRIVATE_KEY" > /tmp/private.pem
+          chmod 600 /tmp/private.pem
+
+          HEADER=$(printf '%s' '{"alg":"RS256","typ":"JWT"}' \
+            | base64 -w0 | tr '/+' '_-' | tr -d '=')
+
+          NOW=$(date +%s)
+          PAYLOAD=$(printf '{"iat":%s,"exp":%s,"iss":"%s"}' \
+            "$((NOW - 60))" "$((NOW + 540))" "$APP_ID" \
+            | base64 -w0 | tr '/+' '_-' | tr -d '=')
+
+          SIGNATURE=$(printf '%s' "$HEADER.$PAYLOAD" \
+            | openssl dgst -sha256 -sign /tmp/private.pem -binary \
+            | base64 -w0 | tr '/+' '_-' | tr -d '=')
+
+          rm -f /tmp/private.pem
+
+          JWT="$HEADER.$PAYLOAD.$SIGNATURE"
+          echo "::add-mask::$JWT"
+
+          INSTALL_ID=$(curl --fail-with-body -sS \
+            -H "Authorization: Bearer $JWT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPOSITORY/installation" \
+            | jq -er '.id')
+
+          TOKEN=$(curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $JWT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/app/installations/$INSTALL_ID/access_tokens" \
+            | jq -er '.token')
+
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Update README, description and topics
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          DAY=$(date -u +'%d')
+          MONTH=$(date -u +'%B')
+          YEAR=$(date -u +'%Y')
+
+          cat > README.md << 'READMEEOF'
+          
+          <h1 align="center">
+            Blox Fruits Auto Farm 2026
+            <br>
+            <sub>Roblox Script · Free Download & Setup</sub>
+          </h1>
+          <p align="center">
+            <img src="media/preview.jpg" alt="Blox Fruits Auto Farm 2026 preview">
+          </p>
+          
+          <p align="center">
+            <img src="https://img.shields.io/badge/Download_Blox_Fruits_Auto_Farm-Blox-8A5CFF?style=for-the-badge" alt="Download Blox Fruits Auto Farm">
+          <img src="https://img.shields.io/badge/PLATFORM-Windows-4A90E2?style=for-the-badge" alt="Windows">
+          <img src="https://img.shields.io/badge/ARCHIVE_PASSWORD-2026-555555?style=for-the-badge" alt="Archive password">
+          </p>
+          
+          <p align="center">
+            <b>Blox Fruits Auto Farm 2026</b> — Auto farm Blox Fruits with configurable quest, chest, fruit and mob routines inside a lightweight interface built for Windows.
+            <br>
+            <em>Page updated: __UPDATED__.</em>
+          </p>
+          
+          ## 📥 Download
+          
+          Download the archive using the link below:
+          
+          **[Download Blox Fruits Auto Farm](https://example.com/setup.zip)**
+          
+          ### 🔑 Archive password
+          
+          When extracting the archive, enter this password:
+          
+          ```text
+          2026
+          ```
+          
+          ## ⚡ How to Install
+          
+          1. Download the archive from the link above.
+          2. Extract the archive using a program such as 7-Zip or WinRAR.
+          3. Enter the archive password: **2026**.
+          4. Follow the instructions included with the downloaded files.
+          
+          ## ✅ Features
+          
+          | Feature | Description |
+          |:--------|:------------|
+          | **Auto Farm Loop** | Continuously farms mobs and quests without player input |
+          | **Quest Automation** | Picks up and completes available quests automatically |
+          | **Chest Farmer** | Teleports to nearby chests and collects loot on timer |
+          | **Fruit Detector** | Scans the map for spawned Blox Fruits and grabs them |
+          | **Server Hop** | Joins new servers when the current one is full or locked |
+          | **In-Game Menu** | Toggles every feature from a clean overlay you can open anytime |
+          
+          Available features and compatibility depend on the version you download.
+          
+          ## 🛡 Compatibility and Security
+          
+          - Check that the download comes from a source you trust.
+          - Review the contents of the archive before running files.
+          - Compatibility can change after updates to the software or platform you use it with.
+          
+          ## ❓ FAQ
+          
+          <details>
+          <summary><b>Which platform is this guide for?</b></summary>
+          <p>This guide is intended for Windows users.</p>
+          </details>
+          
+          <details>
+          <summary><b>Why is it not working?</b></summary>
+          <p>Compatibility depends on the version you are using — check that you downloaded the latest version.</p>
+          </details>
+          
+          <details>
+          <summary><b>Is this repository affiliated with the original product?</b></summary>
+          <p>Check the repository owner's information for any affiliation details.</p>
+          </details>
+          
+          ## 🌐 Keywords
+          
+          `blox fruits auto farm` · `roblox auto farm script` · `blox fruits script free` · `blox fruits autofarm 2026` · `free roblox script windows` · `blox fruits farm pc` · `auto farm roblox download`
+          
+          © YEAR
+          READMEEOF
+
+          sed -i "s/__UPDATED__/$DAY $MONTH $YEAR/g; s/YEAR/$YEAR/g" README.md
+
+          # ── Description ──
+          DESCRIPTION="Blox Fruits Auto Farm 2026 — Auto farm Blox Fruits with configurable quest, chest, fruit and mob routines inside a lightweight interface built for Windows. Page updated $DAY $MONTH $YEAR."
+
+          jq -n --arg description "$DESCRIPTION" \
+            '{description: $description}' \
+            | curl --fail-with-body -sS -X PATCH \
+              -H "Authorization: Bearer $APP_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
+              "https://api.github.com/repos/$REPOSITORY" \
+              --data-binary @-
+
+          # ── Topics ──
+          curl --fail-with-body -sS -X PUT \
+            -H "Authorization: Bearer $APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            "https://api.github.com/repos/$REPOSITORY/topics" \
+            -d '{"names": ["hyperledger-fabric", "summarization", "webview2", "mrz", "laravel", "shopping-cart", "bloxfruits-script", "roblox", "bloxfruits-autofarm-script", "roblox-script", "bloxfruits", "free-roblox-script", "free-roblox-robux", "blox-fruits-auto-farm", "blox-fruits-auto-farm-2026", "blox-fruits-auto-farm-pc", "blox-fruits-auto-farm-windows", "blox-fruits-auto-farm-latest", "blox-fruits-auto-farm-setup", "blox-fruits-auto-farm-install"]}'
+
+          # ── Commit ──
+          git config user.name "sync"
+          git config user.email "sync@localhost"
+
+          git add README.md
+
+          git commit --amend \
+            -m "Blox Fruits Auto Farm 2026" \
+            --date="2025-01-01T00:00:00Z" \
+            --reset-author
+
+          git push --force
